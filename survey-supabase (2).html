@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
+    <title>Опитування • Рівне</title>
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            background: #f2f2f7;
+            color: #1c1c1e;
+            padding: 16px;
+            min-height: 100vh;
+        }
+        .content { max-width: 480px; margin: 0 auto; }
+        .card {
+            background: #fff;
+            border-radius: 16px;
+            padding: 20px;
+            box-shadow: 0 1px 3px rgba(0,0,0,0.06);
+            margin-bottom: 16px;
+        }
+        h1 { font-size: 22px; font-weight: 700; margin-bottom: 4px; }
+        .subtitle { color: #8e8e93; font-size: 14px; margin-bottom: 20px; }
+        .question { font-size: 18px; font-weight: 600; margin-bottom: 16px; line-height: 1.4; }
+        .option {
+            background: #f2f2f7;
+            border-radius: 12px;
+            padding: 16px;
+            margin-bottom: 10px;
+            cursor: pointer;
+            font-weight: 500;
+            border: 2px solid transparent;
+        }
+        .option.selected { background: #007aff; color: white; }
+        .btn {
+            width: 100%;
+            background: #007aff;
+            color: white;
+            border: none;
+            border-radius: 12px;
+            padding: 16px;
+            font-size: 17px;
+            font-weight: 600;
+            cursor: pointer;
+            margin-top: 8px;
+        }
+        .btn:disabled { background: #c7c7cc; }
+        .btn-secondary { background: #f2f2f7; color: #007aff; }
+        .result-row { margin-bottom: 14px; }
+        .result-label { display: flex; justify-content: space-between; font-size: 15px; margin-bottom: 6px; }
+        .bar-bg { background: #e5e5ea; border-radius: 6px; height: 8px; }
+        .bar-fill { background: #007aff; height: 100%; border-radius: 6px; transition: width 0.3s; }
+        .percent { font-weight: 600; color: #007aff; }
+        .input, .textarea {
+            width: 100%;
+            padding: 14px;
+            border-radius: 12px;
+            border: 1px solid #e5e5ea;
+            font-size: 16px;
+            margin-bottom: 10px;
+            font-family: inherit;
+        }
+        .textarea { min-height: 80px; }
+        .hidden { display: none; }
+        .voted-text { color: #34c759; font-weight: 600; text-align: center; margin: 10px 0; }
+        .total { color: #8e8e93; font-size: 14px; text-align: center; margin-top: 12px; }
+        .dot { text-align: center; margin-top: 30px; color: #ddd; font-size: 20px; cursor: pointer; }
+        .loading { text-align: center; color: #8e8e93; padding: 40px; }
+    </style>
+</head>
+<body>
+    <div class="content">
+        <div class="card">
+            <h1>Опитування</h1>
+            <div class="subtitle">Ваша думка важлива</div>
+            <div class="loading" id="loading">Завантаження...</div>
+
+            <div id="voteSection" class="hidden">
+                <div class="question" id="questionText"></div>
+                <div id="optionsContainer"></div>
+                <button class="btn" id="voteBtn" onclick="submitVote()" disabled>Проголосувати</button>
+            </div>
+
+            <div id="resultsSection" class="hidden">
+                <div class="question" id="resultsQuestion"></div>
+                <div class="voted-text">Дякуємо за голос!</div>
+                <div id="resultsContainer"></div>
+                <div class="total" id="totalVotes"></div>
+                <button class="btn btn-secondary" onclick="loadResults()">Оновити результати</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // ====== ВСТАВ СВОЇ ДАНІ З SUPABASE ======
+        const SUPABASE_URL = 'https://popvvgjpwowurmhyyink.supabase.co';
+        const SUPABASE_KEY = 'sb_publishable_B3nrClrv84x1CP3OPgIozQ_VUVZ07tm';
+        // ========================================
+
+        const PASS = 'Rvn#Tr0ll3y$2026';
+        const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+
+        let currentPoll = null;
+        let selected = null;
+        let voted = false;
+
+        async function loadPoll() {
+            const { data, error } = await sb
+                .from('polls')
+                .select('*')
+                .eq('is_active', true)
+                .order('created_at', { ascending: false })
+                .limit(1)
+                .single();
+
+            if (error || !data) {
+                document.getElementById('loading').textContent = 'Немає активного опитування';
+                return;
+            }
+
+            currentPoll = data;
+            document.getElementById('loading').classList.add('hidden');
+            document.getElementById('questionText').textContent = data.question;
+            document.getElementById('resultsQuestion').textContent = data.question;
+
+            const box = document.getElementById('optionsContainer');
+            box.innerHTML = '';
+            data.options.forEach((text, i) => {
+                const div = document.createElement('div');
+                div.className = 'option';
+                div.textContent = text;
+                div.onclick = () => {
+                    if (voted) return;
+                    document.querySelectorAll('.option').forEach(el => el.classList.remove('selected'));
+                    div.classList.add('selected');
+                    selected = i;
+                    document.getElementById('voteBtn').disabled = false;
+                };
+                box.appendChild(div);
+            });
+
+            document.getElementById('voteSection').classList.remove('hidden');
+
+            // Check if this browser already voted
+            if (localStorage.getItem('voted_' + data.id)) {
+                voted = true;
+                await loadResults();
+            }
+        }
+
+        async function submitVote() {
+            if (selected === null || voted || !currentPoll) return;
+            const { error } = await sb.from('votes').insert({
+                poll_id: currentPoll.id,
+                option_index: selected
+            });
+            if (error) return alert('Помилка голосування');
+            localStorage.setItem('voted_' + currentPoll.id, '1');
+            voted = true;
+            await loadResults();
+        }
+
+        async function loadResults() {
+            if (!currentPoll) return;
+            const { data } = await sb
+                .from('votes')
+                .select('option_index')
+                .eq('poll_id', currentPoll.id);
+
+            const counts = Array(currentPoll.options.length).fill(0);
+            (data || []).forEach(v => counts[v.option_index]++);
+            const total = counts.reduce((a, b) => a + b, 0);
+
+            document.getElementById('voteSection').classList.add('hidden');
+            document.getElementById('resultsSection').classList.remove('hidden');
+
+            const box = document.getElementById('resultsContainer');
+            box.innerHTML = '';
+            currentPoll.options.forEach((text, i) => {
+                const pct = total ? Math.round(counts[i] / total * 100) : 0;
+                box.innerHTML += `
+                    <div class="result-row">
+                        <div class="result-label">
+                            <span>${text}</span>
+                            <span class="percent">${pct}% (${counts[i]})</span>
+                        </div>
+                        <div class="bar-bg"><div class="bar-fill" style="width:${pct}%"></div></div>
+                    </div>`;
+            });
+            document.getElementById('totalVotes').textContent = 'Всього голосів: ' + total;
+        }
+
+        loadPoll();
+    </script>
+</body>
+</html>
